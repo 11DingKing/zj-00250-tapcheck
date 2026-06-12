@@ -41,6 +41,44 @@ export interface CheckRecord {
   createdAt: number;
 }
 
+export interface CheckItem {
+  id: string;
+  imageName: string;
+  imageDataUrl: string;
+  imageWidth: number;
+  imageHeight: number;
+  annotations: Annotation[];
+  behavior: BehaviorCheck;
+  result: ComplianceResult | null;
+  checked: boolean;
+}
+
+export interface BatchCheckRecord {
+  id: string;
+  name: string;
+  items: CheckItem[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface BatchWorkspaceState {
+  id: string;
+  name: string;
+  items: CheckItem[];
+  currentIndex: number;
+  currentTool: "closeButton" | "hotspot" | null;
+}
+
+export interface BatchSummary {
+  totalItems: number;
+  checkedCount: number;
+  passCount: number;
+  failCount: number;
+  pendingCount: number;
+  overallPassRate: number;
+  topIssues: Array<{ ruleId: string; label: string; count: number }>;
+}
+
 export interface ComplianceRule {
   id: string;
   label: string;

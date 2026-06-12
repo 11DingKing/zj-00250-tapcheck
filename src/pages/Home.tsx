@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { Shield, Spline, MousePointerClick } from "lucide-react";
+import { Shield, Spline, MousePointerClick, Layers } from "lucide-react";
 import { useCheckStore } from "@/store/useCheckStore";
 import ImageUploader from "@/components/ImageUploader";
 import AnnotationCanvas from "@/components/AnnotationCanvas";
@@ -19,12 +19,21 @@ export default function Home() {
           <Shield className="h-6 w-6 text-emerald-400" />
           <h1 className="text-lg font-semibold tracking-tight">开屏合规自查</h1>
         </div>
-        <Link
-          to="/history"
-          className="rounded-md px-3 py-1.5 text-sm text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-200"
-        >
-          历史记录
-        </Link>
+        <div className="flex items-center gap-2">
+          <Link
+            to="/batch"
+            className="inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-200"
+          >
+            <Layers className="h-4 w-4" />
+            批量自查
+          </Link>
+          <Link
+            to="/history"
+            className="rounded-md px-3 py-1.5 text-sm text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-200"
+          >
+            历史记录
+          </Link>
+        </div>
       </header>
 
       <div className="flex flex-1 overflow-hidden">
