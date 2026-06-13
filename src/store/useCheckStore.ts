@@ -9,16 +9,26 @@ import type {
   BatchWorkspaceState,
   BatchSummary,
 } from "@/types";
-import { runComplianceCheck, COMPLIANCE_RULES } from "@/utils/compliance";
+import {
+  runComplianceCheck,
+  getBatchSummary,
+  getFailedItems,
+} from "@/utils/compliance";
+import {
+  loadRecords,
+  saveRecords,
+  loadBatchRecords,
+  saveBatchRecords,
+  loadBatchWorkspace,
+  saveBatchWorkspace,
+  loadWorkspace,
+  saveWorkspace,
+  type PersistedWorkspace,
+} from "@/utils/storage";
 import {
   compressImageDataUrl,
   estimateDataUrlSizeKB,
 } from "@/utils/imageCompression";
-
-const STORAGE_KEY = "tapcheck_records";
-const BATCH_STORAGE_KEY = "tapcheck_batch_records";
-const BATCH_WORKSPACE_KEY = "tapcheck_batch_workspace";
-const WORKSPACE_KEY = "tapcheck_workspace";
 
 export type ToastType = "info" | "success" | "warning" | "error";
 
@@ -26,89 +36,6 @@ interface ToastState {
   message: string;
   type: ToastType;
   visible: boolean;
-}
-
-function safeSetItem(key: string, value: string): boolean {
-  try {
-    localStorage.setItem(key, value);
-    return true;
-  } catch (e) {
-    console.warn(`localStorage 写入失败 (key: ${key})，可能存储空间已满`, e);
-    return false;
-  }
-}
-
-function loadRecords(): CheckRecord[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveRecords(records: CheckRecord[]): boolean {
-  return safeSetItem(STORAGE_KEY, JSON.stringify(records));
-}
-
-function loadBatchRecords(): BatchCheckRecord[] {
-  try {
-    const raw = localStorage.getItem(BATCH_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveBatchRecords(records: BatchCheckRecord[]): boolean {
-  return safeSetItem(BATCH_STORAGE_KEY, JSON.stringify(records));
-}
-
-function loadBatchWorkspace(): BatchWorkspaceState | null {
-  try {
-    const raw = localStorage.getItem(BATCH_WORKSPACE_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-}
-
-function saveBatchWorkspace(workspace: BatchWorkspaceState | null): boolean {
-  if (workspace) {
-    return safeSetItem(BATCH_WORKSPACE_KEY, JSON.stringify(workspace));
-  } else {
-    localStorage.removeItem(BATCH_WORKSPACE_KEY);
-    return true;
-  }
-}
-
-interface PersistedWorkspace {
-  imageDataUrl: string;
-  imageName: string;
-  imageWidth: number;
-  imageHeight: number;
-  annotations: Annotation[];
-  currentTool: "closeButton" | "hotspot" | null;
-  behavior: BehaviorCheck;
-  result: ComplianceResult | null;
-}
-
-function loadWorkspace(): PersistedWorkspace | null {
-  try {
-    const raw = localStorage.getItem(WORKSPACE_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-}
-
-function saveWorkspace(ws: PersistedWorkspace | null): boolean {
-  if (ws && ws.imageDataUrl) {
-    return safeSetItem(WORKSPACE_KEY, JSON.stringify(ws));
-  } else {
-    localStorage.removeItem(WORKSPACE_KEY);
-    return true;
-  }
 }
 
 interface WorkspaceState {
@@ -209,7 +136,7 @@ const defaultWorkspace: WorkspaceState = {
 };
 
 function persistWorkspace(ws: WorkspaceState): boolean {
-  return saveWorkspace({
+  const toSave: PersistedWorkspace = {
     imageDataUrl: ws.imageDataUrl,
     imageName: ws.imageName,
     imageWidth: ws.imageWidth,
@@ -218,7 +145,8 @@ function persistWorkspace(ws: WorkspaceState): boolean {
     currentTool: ws.currentTool,
     behavior: ws.behavior,
     result: ws.result,
-  });
+  };
+  return saveWorkspace(toSave);
 }
 
 const createCheckItem = (
@@ -781,57 +709,12 @@ export const useCheckStore = create<CheckStore>((set, get) => ({
   getBatchSummary: () => {
     const { batchWorkspace } = get();
     if (!batchWorkspace || batchWorkspace.items.length === 0) return null;
-
-    const { items } = batchWorkspace;
-    const totalItems = items.length;
-    const checkedCount = items.filter((i) => i.checked).length;
-    const passCount = items.filter(
-      (i) => i.checked && i.result?.overallPass,
-    ).length;
-    const failCount = items.filter(
-      (i) => i.checked && !i.result?.overallPass,
-    ).length;
-    const pendingCount = totalItems - checkedCount;
-    const overallPassRate = checkedCount > 0 ? passCount / checkedCount : 0;
-
-    const issueCounts: Record<string, number> = {};
-    items.forEach((item) => {
-      if (!item.checked || !item.result) return;
-      COMPLIANCE_RULES.forEach((rule) => {
-        if (!(item.result![rule.key] as boolean)) {
-          issueCounts[rule.id] = (issueCounts[rule.id] || 0) + 1;
-        }
-      });
-    });
-
-    const topIssues = Object.entries(issueCounts)
-      .map(([ruleId, count]) => {
-        const rule = COMPLIANCE_RULES.find((r) => r.id === ruleId);
-        return {
-          ruleId,
-          label: rule?.label || ruleId,
-          count,
-        };
-      })
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 5);
-
-    return {
-      totalItems,
-      checkedCount,
-      passCount,
-      failCount,
-      pendingCount,
-      overallPassRate,
-      topIssues,
-    };
+    return getBatchSummary(batchWorkspace.items);
   },
 
   getFailedItems: () => {
     const { batchWorkspace } = get();
     if (!batchWorkspace) return [];
-    return batchWorkspace.items.filter(
-      (i) => i.checked && !i.result?.overallPass,
-    );
+    return getFailedItems(batchWorkspace.items);
   },
 }));

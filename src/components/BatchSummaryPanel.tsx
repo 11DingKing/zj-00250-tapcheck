@@ -9,23 +9,22 @@ import {
   AlertOctagon,
 } from "lucide-react";
 import { useCheckStore } from "@/store/useCheckStore";
-import { COMPLIANCE_RULES } from "@/utils/compliance";
+import {
+  COMPLIANCE_RULES,
+  CLOSE_BTN_RATIO_THRESHOLD,
+  HOTSPOT_RATIO_THRESHOLD,
+  getSeverity,
+  getSeverityLabel,
+  getFailCount,
+  getFailedRules,
+  sortItemsBySeverity,
+  getMostSevereItem,
+  getMaxCloseBtnRatio,
+  getMaxHotspotRatio,
+  type Severity,
+} from "@/utils/compliance";
+import type { CheckItem } from "@/types";
 import BatchImageUploader from "@/components/BatchImageUploader";
-
-type Severity = "emerald" | "amber" | "red";
-
-function getSeverity(score: number): Severity {
-  if (score === 0) return "emerald";
-  if (score <= 2) return "amber";
-  return "red";
-}
-
-function severityLabel(score: number): string {
-  if (score === 0) return "合规";
-  if (score <= 2) return "轻微";
-  if (score <= 4) return "较重";
-  return "严重";
-}
 
 const severityBadge: Record<Severity, string> = {
   emerald: "text-emerald-400 bg-emerald-500/15",
@@ -83,43 +82,17 @@ export default function BatchSummaryPanel() {
     .filter(([, count]) => count > 0)
     .sort(([, a], [, b]) => b - a);
 
-  const sortedBySeverity = [...checkedItems].sort((a, b) => {
-    if (!a.result || !b.result) return 0;
-    const aFails = COMPLIANCE_RULES.filter(
-      (r) => !(a.result![r.key] as boolean),
-    ).length;
-    const bFails = COMPLIANCE_RULES.filter(
-      (r) => !(b.result![r.key] as boolean),
-    ).length;
-    return bFails - aFails;
-  });
+  const sortedBySeverity = sortItemsBySeverity(items.filter((i) => i.checked));
 
   const maxFailCount =
-    sortedBySeverity.length > 0
-      ? Math.max(
-          ...sortedBySeverity.map((item) =>
-            item.result
-              ? COMPLIANCE_RULES.filter(
-                  (r) => !(item.result![r.key] as boolean),
-                ).length
-              : 0,
-          ),
-        )
+    sortedBySeverity.length > 0 && sortedBySeverity[0].result
+      ? getFailCount(sortedBySeverity[0].result)
       : 0;
 
-  const mostSevereItem =
-    sortedBySeverity.length > 0 && maxFailCount > 0
-      ? sortedBySeverity[0]
-      : null;
+  const mostSevereItem = getMostSevereItem(items);
 
-  const maxCloseRatio = Math.max(
-    0.003,
-    ...checkedItems.map((i) => i.result?.closeBtnRatio ?? 0),
-  );
-  const maxHotspotRatio = Math.max(
-    0.5,
-    ...checkedItems.map((i) => i.result?.hotspotRatio ?? 0),
-  );
+  const maxCloseRatio = getMaxCloseBtnRatio(items);
+  const maxHotspotRatio = getMaxHotspotRatio(items);
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-6">
@@ -233,14 +206,10 @@ export default function BatchSummaryPanel() {
         </h3>
         <div className="space-y-3">
           {sortedBySeverity.map((item, idx) => {
-            const failedRules = item.result
-              ? COMPLIANCE_RULES.filter(
-                  (r) => !(item.result![r.key] as boolean),
-                )
-              : [];
+            const failedRules = item.result ? getFailedRules(item.result) : [];
             const failScore = failedRules.length;
             const severity = getSeverity(failScore);
-            const label = severityLabel(failScore);
+            const label = getSeverityLabel(failScore);
             const isMostSevere =
               failScore > 0 && idx === 0 && failScore === maxFailCount;
             return (
@@ -345,7 +314,7 @@ export default function BatchSummaryPanel() {
                     const pct = (ratio * 100).toFixed(2);
                     const barWidth =
                       maxCloseRatio > 0 ? (ratio / maxCloseRatio) * 100 : 0;
-                    const compliant = ratio >= 0.003;
+                    const compliant = ratio >= CLOSE_BTN_RATIO_THRESHOLD;
                     return (
                       <div key={item.id} className="flex items-center gap-3">
                         <img
@@ -364,7 +333,7 @@ export default function BatchSummaryPanel() {
                           <div
                             className="absolute top-0 bottom-0 w-px bg-amber-400/60"
                             style={{
-                              left: `${(0.003 / maxCloseRatio) * 100}%`,
+                              left: `${(CLOSE_BTN_RATIO_THRESHOLD / maxCloseRatio) * 100}%`,
                             }}
                           />
                         </div>
@@ -389,7 +358,7 @@ export default function BatchSummaryPanel() {
                     const pct = (ratio * 100).toFixed(2);
                     const barWidth =
                       maxHotspotRatio > 0 ? (ratio / maxHotspotRatio) * 100 : 0;
-                    const compliant = ratio <= 0.5;
+                    const compliant = ratio <= HOTSPOT_RATIO_THRESHOLD;
                     return (
                       <div key={item.id} className="flex items-center gap-3">
                         <img
@@ -408,7 +377,7 @@ export default function BatchSummaryPanel() {
                           <div
                             className="absolute top-0 bottom-0 w-px bg-amber-400/60"
                             style={{
-                              left: `${(0.5 / maxHotspotRatio) * 100}%`,
+                              left: `${(HOTSPOT_RATIO_THRESHOLD / maxHotspotRatio) * 100}%`,
                             }}
                           />
                         </div>
@@ -431,22 +400,16 @@ export default function BatchSummaryPanel() {
             </h3>
             <div className="space-y-3">
               {sortedBySeverity.map((item) => {
-                const failScore = item.result
-                  ? COMPLIANCE_RULES.filter(
-                      (r) => !(item.result![r.key] as boolean),
-                    ).length
-                  : 0;
+                const failScore = item.result ? getFailCount(item.result) : 0;
                 const totalRules = COMPLIANCE_RULES.length;
                 const barWidth =
                   totalRules > 0 ? (failScore / totalRules) * 100 : 0;
                 const severity = getSeverity(failScore);
-                const label = severityLabel(failScore);
+                const label = getSeverityLabel(failScore);
                 const isMostSevere =
                   failScore > 0 && failScore === maxFailCount;
                 const failedRules = item.result
-                  ? COMPLIANCE_RULES.filter(
-                      (r) => !(item.result![r.key] as boolean),
-                    )
+                  ? getFailedRules(item.result)
                   : [];
                 return (
                   <div
@@ -538,14 +501,10 @@ export default function BatchSummaryPanel() {
                 <tbody>
                   {sortedBySeverity.map((item) => {
                     const failCount = item.result
-                      ? COMPLIANCE_RULES.filter(
-                          (r) => !(item.result![r.key] as boolean),
-                        ).length
+                      ? getFailCount(item.result)
                       : 0;
                     const failedRules = item.result
-                      ? COMPLIANCE_RULES.filter(
-                          (r) => !(item.result![r.key] as boolean),
-                        )
+                      ? getFailedRules(item.result)
                       : [];
                     const closePct = item.result
                       ? (item.result.closeBtnRatio * 100).toFixed(2)
@@ -554,11 +513,13 @@ export default function BatchSummaryPanel() {
                       ? (item.result.hotspotRatio * 100).toFixed(2)
                       : "—";
                     const closeCompliant =
-                      item.result && item.result.closeBtnRatio >= 0.003;
+                      item.result &&
+                      item.result.closeBtnRatio >= CLOSE_BTN_RATIO_THRESHOLD;
                     const hotCompliant =
-                      item.result && item.result.hotspotRatio <= 0.5;
+                      item.result &&
+                      item.result.hotspotRatio <= HOTSPOT_RATIO_THRESHOLD;
                     const severity = getSeverity(failCount);
-                    const label = severityLabel(failCount);
+                    const label = getSeverityLabel(failCount);
                     const isMostSevere =
                       failCount > 0 && failCount === maxFailCount;
                     return (

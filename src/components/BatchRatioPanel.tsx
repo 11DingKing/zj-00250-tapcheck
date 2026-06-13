@@ -1,9 +1,11 @@
 import { CheckCircle2, AlertCircle } from "lucide-react";
 import { useCheckStore } from "@/store/useCheckStore";
-import { calcCloseBtnRatio, calcHotspotRatio } from "@/utils/compliance";
-
-const CLOSE_BTN_THRESHOLD = 0.003;
-const HOTSPOT_THRESHOLD = 0.5;
+import {
+  calcCloseBtnRatio,
+  calcHotspotRatio,
+  CLOSE_BTN_RATIO_THRESHOLD,
+  HOTSPOT_RATIO_THRESHOLD,
+} from "@/utils/compliance";
 
 export default function BatchRatioPanel() {
   const batchWorkspace = useCheckStore((s) => s.batchWorkspace);
@@ -22,8 +24,8 @@ export default function BatchRatioPanel() {
   const closeBtnRatio = calcCloseBtnRatio(annotations, imageWidth, imageHeight);
   const hotspotRatio = calcHotspotRatio(annotations, imageWidth, imageHeight);
 
-  const closeBtnCompliant = closeBtnRatio >= CLOSE_BTN_THRESHOLD;
-  const hotspotCompliant = hotspotRatio <= HOTSPOT_THRESHOLD;
+  const closeBtnCompliant = closeBtnRatio >= CLOSE_BTN_RATIO_THRESHOLD;
+  const hotspotCompliant = hotspotRatio <= HOTSPOT_RATIO_THRESHOLD;
 
   return (
     <div className="flex flex-col gap-4 rounded-lg bg-zinc-800 p-4">
@@ -43,7 +45,7 @@ export default function BatchRatioPanel() {
           <div
             className={`h-full rounded-full ${closeBtnCompliant ? "bg-emerald-400" : "bg-red-400"}`}
             style={{
-              width: `${Math.min(((closeBtnRatio * 100) / (CLOSE_BTN_THRESHOLD * 100)) * 100, 100)}%`,
+              width: `${Math.min(((closeBtnRatio * 100) / (CLOSE_BTN_RATIO_THRESHOLD * 100)) * 100, 100)}%`,
             }}
           />
         </div>
@@ -65,7 +67,7 @@ export default function BatchRatioPanel() {
           <div
             className={`h-full rounded-full ${hotspotCompliant ? "bg-emerald-400" : "bg-red-400"}`}
             style={{
-              width: `${Math.min(((hotspotRatio * 100) / (HOTSPOT_THRESHOLD * 100)) * 100, 100)}%`,
+              width: `${Math.min(((hotspotRatio * 100) / (HOTSPOT_RATIO_THRESHOLD * 100)) * 100, 100)}%`,
             }}
           />
         </div>

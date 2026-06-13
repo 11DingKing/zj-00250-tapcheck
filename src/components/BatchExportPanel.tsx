@@ -1,7 +1,12 @@
 import { useState } from "react";
 import { Download, ChevronDown } from "lucide-react";
 import { useCheckStore } from "@/store/useCheckStore";
-import { COMPLIANCE_RULES } from "@/utils/compliance";
+import {
+  COMPLIANCE_RULES,
+  getFailCount,
+  getFailedRules,
+  getBatchSummary,
+} from "@/utils/compliance";
 
 type ExportFormat = "txt" | "json" | "csv";
 
@@ -10,9 +15,7 @@ function generateTxtReport(): string {
   if (!batchWorkspace || batchWorkspace.items.length === 0) return "";
 
   const { items } = batchWorkspace;
-  const checkedItems = items.filter((i) => i.checked);
-  const passCount = checkedItems.filter((i) => i.result?.overallPass).length;
-  const failCount = checkedItems.filter((i) => !i.result?.overallPass).length;
+  const summary = getBatchSummary(items);
   const now = new Date().toLocaleString("zh-CN");
 
   const lines: string[] = [];
@@ -22,12 +25,13 @@ function generateTxtReport(): string {
   lines.push(`报告时间：${now}`);
   lines.push(`批次名称：${batchWorkspace.name}`);
   lines.push(`截图总数：${items.length}`);
-  lines.push(`已检查数：${checkedItems.length}`);
-  lines.push(`合规通过：${passCount}`);
-  lines.push(`存在不合规：${failCount}`);
-  lines.push(`待检查：${items.length - checkedItems.length}`);
+  lines.push(`已检查数：${summary?.checkedCount ?? 0}`);
+  lines.push(`合规通过：${summary?.passCount ?? 0}`);
+  lines.push(`存在不合规：${summary?.failCount ?? 0}`);
+  lines.push(`待检查：${summary?.pendingCount ?? 0}`);
   lines.push("");
 
+  const checkedItems = items.filter((i) => i.checked);
   checkedItems.forEach((item, idx) => {
     lines.push(`───────────────────────────────────────────`);
     lines.push(`[${idx + 1}] ${item.imageName}`);
@@ -45,9 +49,7 @@ function generateTxtReport(): string {
       const passed = item.result?.[rule.key] as boolean;
       lines.push(`    ${passed ? "✅" : "❌"} ${rule.id} ${rule.label}`);
     });
-    const failedRules = COMPLIANCE_RULES.filter(
-      (r) => !(item.result?.[r.key] as boolean),
-    );
+    const failedRules = item.result ? getFailedRules(item.result) : [];
     if (failedRules.length > 0) {
       lines.push(`  不合规项：${failedRules.map((r) => r.id).join(", ")}`);
     }
@@ -70,14 +72,12 @@ function generateTxtReport(): string {
       const closePct =
         ((item.result?.closeBtnRatio ?? 0) * 100).toFixed(2) + "%";
       const hotPct = ((item.result?.hotspotRatio ?? 0) * 100).toFixed(2) + "%";
-      const failCount = COMPLIANCE_RULES.filter(
-        (r) => !(item.result?.[r.key] as boolean),
-      ).length;
-      const failedIds = COMPLIANCE_RULES.filter(
-        (r) => !(item.result?.[r.key] as boolean),
-      )
-        .map((r) => r.id)
-        .join(",");
+      const failCount = item.result ? getFailCount(item.result) : 0;
+      const failedIds = item.result
+        ? getFailedRules(item.result)
+            .map((r) => r.id)
+            .join(",")
+        : "";
       lines.push(
         item.imageName.slice(0, 24).padEnd(25) +
           closePct.padEnd(14) +
@@ -101,40 +101,38 @@ function generateJsonReport(): string {
   if (!batchWorkspace || batchWorkspace.items.length === 0) return "";
 
   const { items } = batchWorkspace;
-  const checkedItems = items.filter((i) => i.checked);
-  const passCount = checkedItems.filter((i) => i.result?.overallPass).length;
-  const failCount = checkedItems.filter((i) => !i.result?.overallPass).length;
+  const summary = getBatchSummary(items);
 
   const report = {
     reportTime: new Date().toISOString(),
     batchName: batchWorkspace.name,
     summary: {
-      totalItems: items.length,
-      checkedCount: checkedItems.length,
-      passCount,
-      failCount,
-      pendingCount: items.length - checkedItems.length,
+      totalItems: summary?.totalItems ?? 0,
+      checkedCount: summary?.checkedCount ?? 0,
+      passCount: summary?.passCount ?? 0,
+      failCount: summary?.failCount ?? 0,
+      pendingCount: summary?.pendingCount ?? 0,
     },
-    items: checkedItems.map((item) => {
-      const failedRules = COMPLIANCE_RULES.filter(
-        (r) => !(item.result?.[r.key] as boolean),
-      );
-      return {
-        imageName: item.imageName,
-        overallPass: item.result?.overallPass ?? false,
-        closeBtnRatio: +((item.result?.closeBtnRatio ?? 0) * 100).toFixed(2),
-        hotspotRatio: +((item.result?.hotspotRatio ?? 0) * 100).toFixed(2),
-        failedRules: failedRules.map((r) => ({
-          id: r.id,
-          label: r.label,
-        })),
-        rules: COMPLIANCE_RULES.map((rule) => ({
-          id: rule.id,
-          label: rule.label,
-          passed: !!(item.result?.[rule.key] as boolean),
-        })),
-      };
-    }),
+    items: items
+      .filter((i) => i.checked)
+      .map((item) => {
+        const failedRules = item.result ? getFailedRules(item.result) : [];
+        return {
+          imageName: item.imageName,
+          overallPass: item.result?.overallPass ?? false,
+          closeBtnRatio: +((item.result?.closeBtnRatio ?? 0) * 100).toFixed(2),
+          hotspotRatio: +((item.result?.hotspotRatio ?? 0) * 100).toFixed(2),
+          failedRules: failedRules.map((r) => ({
+            id: r.id,
+            label: r.label,
+          })),
+          rules: COMPLIANCE_RULES.map((rule) => ({
+            id: rule.id,
+            label: rule.label,
+            passed: !!(item.result?.[rule.key] as boolean),
+          })),
+        };
+      }),
   };
 
   return JSON.stringify(report, null, 2);
@@ -156,9 +154,7 @@ function generateCsvReport(): string {
   ];
 
   const rows = checkedItems.map((item) => {
-    const failedRules = COMPLIANCE_RULES.filter(
-      (r) => !(item.result?.[r.key] as boolean),
-    );
+    const failedRules = item.result ? getFailedRules(item.result) : [];
     return [
       item.imageName,
       item.result?.overallPass ? "合规" : "不合规",
