@@ -10,17 +10,31 @@ import type {
   BatchSummary,
 } from "@/types";
 import { runComplianceCheck, COMPLIANCE_RULES } from "@/utils/compliance";
+import {
+  compressImageDataUrl,
+  estimateDataUrlSizeKB,
+} from "@/utils/imageCompression";
 
 const STORAGE_KEY = "tapcheck_records";
 const BATCH_STORAGE_KEY = "tapcheck_batch_records";
 const BATCH_WORKSPACE_KEY = "tapcheck_batch_workspace";
 const WORKSPACE_KEY = "tapcheck_workspace";
 
-function safeSetItem(key: string, value: string) {
+export type ToastType = "info" | "success" | "warning" | "error";
+
+interface ToastState {
+  message: string;
+  type: ToastType;
+  visible: boolean;
+}
+
+function safeSetItem(key: string, value: string): boolean {
   try {
     localStorage.setItem(key, value);
-  } catch {
-    console.warn(`localStorage 写入失败 (key: ${key})，可能存储空间已满`);
+    return true;
+  } catch (e) {
+    console.warn(`localStorage 写入失败 (key: ${key})，可能存储空间已满`, e);
+    return false;
   }
 }
 
@@ -33,8 +47,8 @@ function loadRecords(): CheckRecord[] {
   }
 }
 
-function saveRecords(records: CheckRecord[]) {
-  safeSetItem(STORAGE_KEY, JSON.stringify(records));
+function saveRecords(records: CheckRecord[]): boolean {
+  return safeSetItem(STORAGE_KEY, JSON.stringify(records));
 }
 
 function loadBatchRecords(): BatchCheckRecord[] {
@@ -46,8 +60,8 @@ function loadBatchRecords(): BatchCheckRecord[] {
   }
 }
 
-function saveBatchRecords(records: BatchCheckRecord[]) {
-  safeSetItem(BATCH_STORAGE_KEY, JSON.stringify(records));
+function saveBatchRecords(records: BatchCheckRecord[]): boolean {
+  return safeSetItem(BATCH_STORAGE_KEY, JSON.stringify(records));
 }
 
 function loadBatchWorkspace(): BatchWorkspaceState | null {
@@ -59,11 +73,12 @@ function loadBatchWorkspace(): BatchWorkspaceState | null {
   }
 }
 
-function saveBatchWorkspace(workspace: BatchWorkspaceState | null) {
+function saveBatchWorkspace(workspace: BatchWorkspaceState | null): boolean {
   if (workspace) {
-    safeSetItem(BATCH_WORKSPACE_KEY, JSON.stringify(workspace));
+    return safeSetItem(BATCH_WORKSPACE_KEY, JSON.stringify(workspace));
   } else {
     localStorage.removeItem(BATCH_WORKSPACE_KEY);
+    return true;
   }
 }
 
@@ -87,11 +102,12 @@ function loadWorkspace(): PersistedWorkspace | null {
   }
 }
 
-function saveWorkspace(ws: PersistedWorkspace | null) {
+function saveWorkspace(ws: PersistedWorkspace | null): boolean {
   if (ws && ws.imageDataUrl) {
-    safeSetItem(WORKSPACE_KEY, JSON.stringify(ws));
+    return safeSetItem(WORKSPACE_KEY, JSON.stringify(ws));
   } else {
     localStorage.removeItem(WORKSPACE_KEY);
+    return true;
   }
 }
 
@@ -112,6 +128,7 @@ interface CheckStore {
   records: CheckRecord[];
   batchWorkspace: BatchWorkspaceState | null;
   batchRecords: BatchCheckRecord[];
+  toast: ToastState;
 
   setImage: (
     file: File,
@@ -130,6 +147,7 @@ interface CheckStore {
   deleteRecord: (id: string) => void;
   resetWorkspace: () => void;
   loadRecordToWorkspace: (record: CheckRecord) => void;
+  compressAndSaveWorkspace: () => Promise<void>;
 
   initBatchWorkspace: () => void;
   addBatchImages: (
@@ -141,6 +159,15 @@ interface CheckStore {
     }>,
   ) => void;
   removeBatchItem: (id: string) => void;
+  replaceBatchItem: (
+    id: string,
+    data: {
+      file: File;
+      dataUrl: string;
+      width: number;
+      height: number;
+    },
+  ) => void;
   setBatchCurrentIndex: (index: number) => void;
   setBatchCurrentTool: (tool: "closeButton" | "hotspot" | null) => void;
   addBatchAnnotation: (annotation: Annotation) => void;
@@ -154,6 +181,10 @@ interface CheckStore {
   deleteBatchRecord: (id: string) => void;
   getBatchSummary: () => BatchSummary | null;
   getFailedItems: () => CheckItem[];
+  compressAndSaveBatchWorkspace: () => Promise<void>;
+
+  showToast: (message: string, type?: ToastType, durationMs?: number) => void;
+  hideToast: () => void;
 }
 
 const defaultBehavior: BehaviorCheck = {
@@ -177,8 +208,8 @@ const defaultWorkspace: WorkspaceState = {
   result: persistedWorkspace?.result ?? null,
 };
 
-function persistWorkspace(ws: WorkspaceState) {
-  saveWorkspace({
+function persistWorkspace(ws: WorkspaceState): boolean {
+  return saveWorkspace({
     imageDataUrl: ws.imageDataUrl,
     imageName: ws.imageName,
     imageWidth: ws.imageWidth,
@@ -212,6 +243,22 @@ export const useCheckStore = create<CheckStore>((set, get) => ({
   records: loadRecords(),
   batchWorkspace: loadBatchWorkspace(),
   batchRecords: loadBatchRecords(),
+  toast: { message: "", type: "info", visible: false },
+
+  showToast: (message, type = "info", durationMs = 3000) => {
+    set({ toast: { message, type, visible: true } });
+    if (durationMs > 0) {
+      window.setTimeout(() => {
+        set((s) =>
+          s.toast.visible ? { toast: { ...s.toast, visible: false } } : s,
+        );
+      }, durationMs);
+    }
+  },
+
+  hideToast: () => {
+    set((s) => ({ toast: { ...s.toast, visible: false } }));
+  },
 
   setImage: (file, dataUrl, width, height) =>
     set((s) => {
@@ -225,7 +272,11 @@ export const useCheckStore = create<CheckStore>((set, get) => ({
         annotations: [],
         result: null,
       };
-      persistWorkspace(ws);
+      const ok = persistWorkspace(ws);
+      if (!ok) {
+        get().showToast("图片可能过大，正在自动压缩…", "warning");
+        queueMicrotask(() => get().compressAndSaveWorkspace());
+      }
       return { workspace: ws };
     }),
 
@@ -307,8 +358,11 @@ export const useCheckStore = create<CheckStore>((set, get) => ({
   },
 
   saveRecord: () => {
-    const { workspace, records } = get();
-    if (!workspace.imageDataUrl || !workspace.result) return;
+    const { workspace, records, showToast } = get();
+    if (!workspace.imageDataUrl || !workspace.result) {
+      showToast("请先完成自查再保存", "warning");
+      return;
+    }
     const record: CheckRecord = {
       id: crypto.randomUUID(),
       imageName: workspace.imageName,
@@ -321,20 +375,58 @@ export const useCheckStore = create<CheckStore>((set, get) => ({
       createdAt: Date.now(),
     };
     const updated = [record, ...records];
-    saveRecords(updated);
+    const ok = saveRecords(updated);
+    if (!ok) {
+      showToast("保存失败：本地存储空间不足，正在自动压缩后重试…", "error");
+      (async () => {
+        try {
+          const compressed = await compressImageDataUrl(record.imageDataUrl, {
+            targetSizeKB: 1500,
+          });
+          const compressedRecord = { ...record, imageDataUrl: compressed };
+          const retry = [compressedRecord, ...records];
+          const ok2 = saveRecords(retry);
+          if (ok2) {
+            set({ records: retry });
+            get().showToast("已压缩图片并保存成功", "success");
+          } else {
+            get().showToast(
+              "压缩后仍无法保存，请删除部分历史记录后重试",
+              "error",
+            );
+          }
+        } catch {
+          get().showToast("压缩失败，无法保存记录", "error");
+        }
+      })();
+      return;
+    }
     set({ records: updated });
+    showToast("已保存到历史记录", "success");
   },
 
   deleteRecord: (id) => {
     const updated = get().records.filter((r) => r.id !== id);
     saveRecords(updated);
     set({ records: updated });
+    get().showToast("记录已删除", "info");
   },
 
   resetWorkspace: () => {
     saveWorkspace(null);
     set({
-      workspace: { ...defaultWorkspace, behavior: { ...defaultBehavior }, imageDataUrl: "", imageName: "", imageWidth: 0, imageHeight: 0, annotations: [], result: null, imageFile: null, currentTool: null },
+      workspace: {
+        ...defaultWorkspace,
+        behavior: { ...defaultBehavior },
+        imageDataUrl: "",
+        imageName: "",
+        imageWidth: 0,
+        imageHeight: 0,
+        annotations: [],
+        result: null,
+        imageFile: null,
+        currentTool: null,
+      },
     });
   },
 
@@ -352,6 +444,29 @@ export const useCheckStore = create<CheckStore>((set, get) => ({
     };
     persistWorkspace(ws);
     set({ workspace: ws });
+  },
+
+  compressAndSaveWorkspace: async () => {
+    const { workspace } = get();
+    if (!workspace.imageDataUrl) return;
+    const sizeKB = estimateDataUrlSizeKB(workspace.imageDataUrl);
+    if (sizeKB < 1800) {
+      persistWorkspace(workspace);
+      return;
+    }
+    try {
+      const compressed = await compressImageDataUrl(workspace.imageDataUrl, {
+        targetSizeKB: 1500,
+      });
+      set((s) => {
+        const ws = { ...s.workspace, imageDataUrl: compressed };
+        persistWorkspace(ws);
+        return { workspace: ws };
+      });
+      get().showToast("已自动压缩草稿，可安全刷新页面", "success");
+    } catch {
+      get().showToast("压缩失败，建议更换更小的截图", "error");
+    }
   },
 
   initBatchWorkspace: () => {
@@ -377,8 +492,12 @@ export const useCheckStore = create<CheckStore>((set, get) => ({
       ...batchWorkspace,
       items: [...batchWorkspace.items, ...newItems],
     };
-    saveBatchWorkspace(updated);
+    const ok = saveBatchWorkspace(updated);
     set({ batchWorkspace: updated });
+    if (!ok) {
+      get().showToast("图片较大，正在自动压缩批量工作区…", "warning");
+      queueMicrotask(() => get().compressAndSaveBatchWorkspace());
+    }
   },
 
   removeBatchItem: (id) => {
@@ -400,12 +519,43 @@ export const useCheckStore = create<CheckStore>((set, get) => ({
     set({ batchWorkspace: updated });
   },
 
+  replaceBatchItem: (id, data) => {
+    const { batchWorkspace } = get();
+    if (!batchWorkspace) return;
+
+    const items = batchWorkspace.items.map((i) =>
+      i.id === id
+        ? {
+            ...i,
+            imageName: data.file.name,
+            imageDataUrl: data.dataUrl,
+            imageWidth: data.width,
+            imageHeight: data.height,
+            annotations: [],
+            result: null,
+            checked: false,
+          }
+        : i,
+    );
+    const updated = { ...batchWorkspace, items };
+    const ok = saveBatchWorkspace(updated);
+    set({ batchWorkspace: updated });
+    if (!ok) {
+      get().showToast("图片较大，正在自动压缩…", "warning");
+      queueMicrotask(() => get().compressAndSaveBatchWorkspace());
+    }
+  },
+
   setBatchCurrentIndex: (index) => {
     const { batchWorkspace } = get();
     if (!batchWorkspace || index < 0 || index >= batchWorkspace.items.length)
       return;
 
-    const updated = { ...batchWorkspace, currentIndex: index, currentTool: null };
+    const updated = {
+      ...batchWorkspace,
+      currentIndex: index,
+      currentTool: null,
+    };
     saveBatchWorkspace(updated);
     set({ batchWorkspace: updated });
   },
@@ -525,11 +675,17 @@ export const useCheckStore = create<CheckStore>((set, get) => ({
   },
 
   saveBatchRecord: () => {
-    const { batchWorkspace, batchRecords } = get();
-    if (!batchWorkspace || batchWorkspace.items.length === 0) return;
+    const { batchWorkspace, batchRecords, showToast } = get();
+    if (!batchWorkspace || batchWorkspace.items.length === 0) {
+      showToast("工作区为空，无法保存", "warning");
+      return;
+    }
 
     const checkedItems = batchWorkspace.items.filter((i) => i.checked);
-    if (checkedItems.length === 0) return;
+    if (checkedItems.length === 0) {
+      showToast("请先完成至少一张截图的自查", "warning");
+      return;
+    }
 
     const record: BatchCheckRecord = {
       id: batchWorkspace.id,
@@ -540,8 +696,49 @@ export const useCheckStore = create<CheckStore>((set, get) => ({
     };
 
     const updated = [record, ...batchRecords.filter((r) => r.id !== record.id)];
-    saveBatchRecords(updated);
+    const ok = saveBatchRecords(updated);
+    if (!ok) {
+      showToast("保存失败：图片过多或过大，正在自动压缩后重试…", "error");
+      (async () => {
+        try {
+          const compressedItems = await Promise.all(
+            record.items.map(async (item) => {
+              const sizeKB = estimateDataUrlSizeKB(item.imageDataUrl);
+              if (sizeKB > 1200) {
+                const compressed = await compressImageDataUrl(
+                  item.imageDataUrl,
+                  {
+                    targetSizeKB: 1000,
+                  },
+                );
+                return { ...item, imageDataUrl: compressed };
+              }
+              return item;
+            }),
+          );
+          const compressedRecord = { ...record, items: compressedItems };
+          const retry = [
+            compressedRecord,
+            ...batchRecords.filter((r) => r.id !== record.id),
+          ];
+          const ok2 = saveBatchRecords(retry);
+          if (ok2) {
+            set({ batchRecords: retry });
+            get().showToast("已压缩图片并保存成功", "success");
+          } else {
+            get().showToast(
+              "压缩后仍无法保存，请删除部分历史记录后重试",
+              "error",
+            );
+          }
+        } catch {
+          get().showToast("压缩失败，无法保存批量记录", "error");
+        }
+      })();
+      return;
+    }
     set({ batchRecords: updated });
+    showToast("批量记录已保存", "success");
   },
 
   clearBatchWorkspace: () => {
@@ -553,6 +750,32 @@ export const useCheckStore = create<CheckStore>((set, get) => ({
     const updated = get().batchRecords.filter((r) => r.id !== id);
     saveBatchRecords(updated);
     set({ batchRecords: updated });
+    get().showToast("批量记录已删除", "info");
+  },
+
+  compressAndSaveBatchWorkspace: async () => {
+    const { batchWorkspace } = get();
+    if (!batchWorkspace || batchWorkspace.items.length === 0) return;
+    try {
+      const compressedItems = await Promise.all(
+        batchWorkspace.items.map(async (item) => {
+          const sizeKB = estimateDataUrlSizeKB(item.imageDataUrl);
+          if (sizeKB > 1500) {
+            const compressed = await compressImageDataUrl(item.imageDataUrl, {
+              targetSizeKB: 1200,
+            });
+            return { ...item, imageDataUrl: compressed };
+          }
+          return item;
+        }),
+      );
+      const updated = { ...batchWorkspace, items: compressedItems };
+      saveBatchWorkspace(updated);
+      set({ batchWorkspace: updated });
+      get().showToast("已自动压缩工作区，可安全刷新页面", "success");
+    } catch {
+      get().showToast("压缩失败，建议删除或更换较大的截图", "error");
+    }
   },
 
   getBatchSummary: () => {
@@ -569,8 +792,7 @@ export const useCheckStore = create<CheckStore>((set, get) => ({
       (i) => i.checked && !i.result?.overallPass,
     ).length;
     const pendingCount = totalItems - checkedCount;
-    const overallPassRate =
-      checkedCount > 0 ? passCount / checkedCount : 0;
+    const overallPassRate = checkedCount > 0 ? passCount / checkedCount : 0;
 
     const issueCounts: Record<string, number> = {};
     items.forEach((item) => {

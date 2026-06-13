@@ -1,4 +1,11 @@
-import { CheckCircle2, XCircle, Clock, X, ChevronLeft, ChevronRight } from "lucide-react";
+import {
+  CheckCircle2,
+  XCircle,
+  Clock,
+  X,
+  ChevronLeft,
+  ChevronRight,
+} from "lucide-react";
 import { useCheckStore } from "@/store/useCheckStore";
 import BatchImageUploader from "@/components/BatchImageUploader";
 
@@ -67,12 +74,14 @@ export default function BatchThumbnailList() {
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
-                        removeBatchItem(item.id);
+                        if (window.confirm("确认删除这张图片？")) {
+                          removeBatchItem(item.id);
+                        }
                       }}
                       className="
-                        absolute top-1 right-1 opacity-0 group-hover:opacity-100
-                        p-0.5 rounded bg-zinc-900/80 text-zinc-300 hover:text-red-400
-                        transition-opacity
+                        absolute top-1 right-1
+                        p-0.5 rounded bg-zinc-900/80 text-zinc-300 hover:text-red-400 hover:bg-red-900/60
+                        transition-colors
                       "
                     >
                       <X className="h-3 w-3" />

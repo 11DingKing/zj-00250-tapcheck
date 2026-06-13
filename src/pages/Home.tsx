@@ -1,5 +1,12 @@
 import { Link } from "react-router-dom";
-import { Shield, Spline, MousePointerClick, Layers } from "lucide-react";
+import {
+  Shield,
+  Spline,
+  MousePointerClick,
+  Layers,
+  Trash2,
+  FileText,
+} from "lucide-react";
 import { useCheckStore } from "@/store/useCheckStore";
 import ImageUploader from "@/components/ImageUploader";
 import AnnotationCanvas from "@/components/AnnotationCanvas";
@@ -10,6 +17,7 @@ import ComplianceResultPanel from "@/components/ComplianceResultPanel";
 export default function Home() {
   const workspace = useCheckStore((s) => s.workspace);
   const setCurrentTool = useCheckStore((s) => s.setCurrentTool);
+  const clearImage = useCheckStore((s) => s.clearImage);
   const hasImage = !!workspace.imageDataUrl;
 
   return (
@@ -44,6 +52,38 @@ export default function Home() {
             </div>
           ) : (
             <>
+              <div className="flex items-center gap-3 border-b border-zinc-800 bg-zinc-900/50 px-4 py-2">
+                <FileText className="h-4 w-4 shrink-0 text-zinc-500" />
+                <span
+                  className="text-sm text-zinc-300 truncate flex-1"
+                  title={workspace.imageName}
+                >
+                  {workspace.imageName}
+                </span>
+                <span className="text-xs text-zinc-500 shrink-0">
+                  {workspace.imageWidth}×{workspace.imageHeight}
+                </span>
+                <span className="text-xs text-zinc-600 shrink-0">
+                  {workspace.annotations.length} 个标注
+                </span>
+                <ImageUploader compact />
+                <button
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        "确认删除当前图片？所有未保存的标注将被清空。",
+                      )
+                    ) {
+                      clearImage();
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:bg-red-600/20 hover:text-red-400"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  删除
+                </button>
+              </div>
+
               <div className="flex items-center gap-2 border-b border-zinc-800 px-4 py-2">
                 <span className="text-xs text-zinc-500 mr-2">标注工具</span>
                 <button
@@ -81,6 +121,11 @@ export default function Home() {
                 {workspace.currentTool && (
                   <span className="ml-auto text-xs text-zinc-600">
                     在截图上拖拽绘制矩形框
+                  </span>
+                )}
+                {!workspace.currentTool && (
+                  <span className="ml-auto text-xs text-zinc-600">
+                    选择工具后在截图上拖拽标注
                   </span>
                 )}
               </div>

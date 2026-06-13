@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import {
-  Shield,
   Spline,
   MousePointerClick,
   Layers,
   ArrowLeft,
   Save,
   Trash2,
+  FileText,
 } from "lucide-react";
 import { useCheckStore } from "@/store/useCheckStore";
 import BatchImageUploader from "@/components/BatchImageUploader";
@@ -27,9 +27,11 @@ export default function BatchPage() {
   const setBatchCurrentTool = useCheckStore((s) => s.setBatchCurrentTool);
   const saveBatchRecord = useCheckStore((s) => s.saveBatchRecord);
   const clearBatchWorkspace = useCheckStore((s) => s.clearBatchWorkspace);
+  const removeBatchItem = useCheckStore((s) => s.removeBatchItem);
 
   const hasItems = (batchWorkspace?.items.length ?? 0) > 0;
   const currentTool = batchWorkspace?.currentTool ?? null;
+  const currentItem = batchWorkspace?.items[batchWorkspace.currentIndex];
   const allChecked =
     batchWorkspace?.items.length > 0 &&
     batchWorkspace.items.every((i) => i.checked);
@@ -127,6 +129,43 @@ export default function BatchPage() {
 
               <div className="flex flex-1 overflow-hidden">
                 <div className="flex flex-1 flex-col border-r border-zinc-800">
+                  {currentItem && (
+                    <div className="flex items-center gap-3 border-b border-zinc-800 bg-zinc-900/50 px-4 py-2">
+                      <FileText className="h-4 w-4 shrink-0 text-zinc-500" />
+                      <span
+                        className="text-sm text-zinc-300 truncate flex-1"
+                        title={currentItem.imageName}
+                      >
+                        {currentItem.imageName}
+                      </span>
+                      <span className="text-xs text-zinc-500 shrink-0">
+                        {currentItem.imageWidth}×{currentItem.imageHeight}
+                      </span>
+                      <span className="text-xs text-zinc-600 shrink-0">
+                        {currentItem.annotations.length} 个标注
+                      </span>
+                      <BatchImageUploader
+                        compact
+                        onReplaceItemId={currentItem.id}
+                      />
+                      <button
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              "确认删除当前图片？该图片的所有标注将被清除。",
+                            )
+                          ) {
+                            removeBatchItem(currentItem.id);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-md bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:bg-red-600/20 hover:text-red-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        删除
+                      </button>
+                    </div>
+                  )}
+
                   <div className="flex items-center gap-2 border-b border-zinc-800 px-4 py-2">
                     <span className="text-xs text-zinc-500 mr-2">标注工具</span>
                     <button

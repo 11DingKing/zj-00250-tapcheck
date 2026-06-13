@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef } from "react";
-import { Upload, Image, X, Plus } from "lucide-react";
+import { Upload, Image, Plus } from "lucide-react";
 import { useCheckStore } from "@/store/useCheckStore";
+import { compressImageDataUrl } from "@/utils/imageCompression";
 
 const ACCEPTED_TYPES = ["image/png", "image/jpg", "image/jpeg", "image/webp"];
 
@@ -11,8 +12,22 @@ interface ProcessedImage {
   height: number;
 }
 
-export default function BatchImageUploader({ compact }: { compact?: boolean } = {}) {
-  const { batchWorkspace, initBatchWorkspace, addBatchImages } = useCheckStore();
+interface BatchImageUploaderProps {
+  compact?: boolean;
+  onReplaceItemId?: string;
+}
+
+export default function BatchImageUploader({
+  compact,
+  onReplaceItemId,
+}: BatchImageUploaderProps = {}) {
+  const {
+    batchWorkspace,
+    initBatchWorkspace,
+    addBatchImages,
+    replaceBatchItem,
+    showToast,
+  } = useCheckStore();
   const inputRef = useRef<HTMLInputElement>(null);
   const dragCounter = useRef(0);
   const [dragging, setDragging] = useState(false);
@@ -23,11 +38,14 @@ export default function BatchImageUploader({ compact }: { compact?: boolean } = 
       const fileArray = Array.from(files).filter((f) =>
         ACCEPTED_TYPES.includes(f.type),
       );
-      if (fileArray.length === 0) return;
+      if (fileArray.length === 0) {
+        showToast("未发现可处理的图片文件", "warning");
+        return;
+      }
 
       setProcessing(true);
 
-      if (!batchWorkspace) {
+      if (!onReplaceItemId && !batchWorkspace) {
         initBatchWorkspace();
       }
 
@@ -35,7 +53,7 @@ export default function BatchImageUploader({ compact }: { compact?: boolean } = 
 
       for (const file of fileArray) {
         try {
-          const dataUrl = await new Promise<string>((resolve, reject) => {
+          const rawDataUrl = await new Promise<string>((resolve, reject) => {
             const reader = new FileReader();
             reader.onload = (e) => resolve(e.target?.result as string);
             reader.onerror = reject;
@@ -50,22 +68,39 @@ export default function BatchImageUploader({ compact }: { compact?: boolean } = 
             img.onload = () =>
               resolve({ width: img.naturalWidth, height: img.naturalHeight });
             img.onerror = reject;
-            img.src = dataUrl;
+            img.src = rawDataUrl;
+          });
+
+          const dataUrl = await compressImageDataUrl(rawDataUrl, {
+            maxDimension: Math.max(width, height) > 1920 ? 1920 : undefined,
+            targetSizeKB: 1400,
           });
 
           processed.push({ file, dataUrl, width, height });
         } catch (e) {
           console.error("处理图片失败:", file.name, e);
+          showToast(`处理 ${file.name} 失败`, "error");
         }
       }
 
       if (processed.length > 0) {
-        addBatchImages(processed);
+        if (onReplaceItemId && processed[0]) {
+          replaceBatchItem(onReplaceItemId, processed[0]);
+        } else {
+          addBatchImages(processed);
+        }
       }
 
       setProcessing(false);
     },
-    [batchWorkspace, initBatchWorkspace, addBatchImages],
+    [
+      batchWorkspace,
+      initBatchWorkspace,
+      addBatchImages,
+      replaceBatchItem,
+      onReplaceItemId,
+      showToast,
+    ],
   );
 
   const handleDragEnter = useCallback((e: React.DragEvent) => {
@@ -113,12 +148,13 @@ export default function BatchImageUploader({ compact }: { compact?: boolean } = 
   );
 
   if (compact) {
+    const isReplace = !!onReplaceItemId;
     return (
       <>
         <input
           ref={inputRef}
           type="file"
-          multiple
+          multiple={!isReplace}
           accept=".png,.jpg,.jpeg,.webp"
           onChange={handleChange}
           className="hidden"
@@ -130,10 +166,12 @@ export default function BatchImageUploader({ compact }: { compact?: boolean } = 
         >
           {processing ? (
             <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-zinc-400 border-t-transparent" />
+          ) : isReplace ? (
+            <Image className="h-3.5 w-3.5 text-emerald-400" />
           ) : (
             <Plus className="h-3.5 w-3.5 text-emerald-400" />
           )}
-          继续导入
+          {isReplace ? "换图" : "继续导入"}
         </button>
       </>
     );
@@ -183,9 +221,7 @@ export default function BatchImageUploader({ compact }: { compact?: boolean } = 
               <Image size={40} />
             </div>
             <div className="text-center">
-              <p className="text-sm font-medium text-zinc-400">
-                批量导入截图
-              </p>
+              <p className="text-sm font-medium text-zinc-400">批量导入截图</p>
               <p className="text-xs text-zinc-600 mt-1">
                 可一次选择多张，或拖拽整个文件夹
               </p>
