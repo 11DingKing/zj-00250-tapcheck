@@ -23,7 +23,6 @@ import {
   getMaxHotspotRatio,
   type Severity,
 } from "@/utils/compliance";
-import type { CheckItem } from "@/types";
 import BatchImageUploader from "@/components/BatchImageUploader";
 
 const severityBadge: Record<Severity, string> = {

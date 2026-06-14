@@ -1,5 +1,6 @@
 import type {
   Annotation,
+  AnnotationType,
   BehaviorCheck,
   ComplianceResult,
   CheckItem,
@@ -7,17 +8,42 @@ import type {
   ComplianceRule,
 } from "@/types";
 
-export function calcCloseBtnRatio(
+export function calcAreaByType(
   annotations: Annotation[],
+  type: AnnotationType,
+): number {
+  return annotations
+    .filter((a) => a.type === type)
+    .reduce((sum, a) => sum + Math.abs(a.width * a.height), 0);
+}
+
+export function calcRatio(
+  area: number,
   imageWidth: number,
   imageHeight: number,
 ): number {
   if (imageWidth === 0 || imageHeight === 0) return 0;
   const totalArea = imageWidth * imageHeight;
-  const closeBtnArea = annotations
-    .filter((a) => a.type === "closeButton")
-    .reduce((sum, a) => sum + Math.abs(a.width * a.height), 0);
-  return closeBtnArea / totalArea;
+  if (totalArea === 0) return 0;
+  return area / totalArea;
+}
+
+export function calcTypeRatio(
+  annotations: Annotation[],
+  type: AnnotationType,
+  imageWidth: number,
+  imageHeight: number,
+): number {
+  const area = calcAreaByType(annotations, type);
+  return calcRatio(area, imageWidth, imageHeight);
+}
+
+export function calcCloseBtnRatio(
+  annotations: Annotation[],
+  imageWidth: number,
+  imageHeight: number,
+): number {
+  return calcTypeRatio(annotations, "closeButton", imageWidth, imageHeight);
 }
 
 export function calcHotspotRatio(
@@ -25,12 +51,7 @@ export function calcHotspotRatio(
   imageWidth: number,
   imageHeight: number,
 ): number {
-  if (imageWidth === 0 || imageHeight === 0) return 0;
-  const totalArea = imageWidth * imageHeight;
-  const hotspotArea = annotations
-    .filter((a) => a.type === "hotspot")
-    .reduce((sum, a) => sum + Math.abs(a.width * a.height), 0);
-  return hotspotArea / totalArea;
+  return calcTypeRatio(annotations, "hotspot", imageWidth, imageHeight);
 }
 
 export function isCloseBtnInCorner(
@@ -59,6 +80,50 @@ export function isCloseBtnInCorner(
     });
 }
 
+export interface RuleCheckFn {
+  (ctx: {
+    annotations: Annotation[];
+    behavior: BehaviorCheck;
+    imageWidth: number;
+    imageHeight: number;
+    closeBtnRatio: number;
+    hotspotRatio: number;
+    inCorner: boolean;
+  }): boolean;
+}
+
+export const COMPLIANCE_CHECKS: Array<{
+  key: keyof Omit<
+    ComplianceResult,
+    "overallPass" | "closeBtnRatio" | "hotspotRatio"
+  >;
+  check: RuleCheckFn;
+}> = [
+  {
+    key: "r1_closeBtnAreaRatio",
+    check: ({ closeBtnRatio }) => closeBtnRatio >= 0.003,
+  },
+  { key: "r2_closeBtnPosition", check: ({ inCorner }) => inCorner },
+  {
+    key: "r3_hotspotAreaRatio",
+    check: ({ hotspotRatio }) => hotspotRatio <= 0.5,
+  },
+  {
+    key: "r4_noAutoCountdown",
+    check: ({ behavior }) => !behavior.autoCountdown,
+  },
+  { key: "r5_noShakeJump", check: ({ behavior }) => !behavior.shakeJump },
+  {
+    key: "r6_countdownDuration",
+    check: ({ behavior }) =>
+      !behavior.autoCountdown || behavior.countdownOver3s,
+  },
+  {
+    key: "r7_closeBtnClear",
+    check: ({ behavior }) => behavior.closeButtonClear,
+  },
+];
+
 export function runComplianceCheck(
   annotations: Annotation[],
   behavior: BehaviorCheck,
@@ -69,23 +134,28 @@ export function runComplianceCheck(
   const hotspotRatio = calcHotspotRatio(annotations, imageWidth, imageHeight);
   const inCorner = isCloseBtnInCorner(annotations, imageWidth, imageHeight);
 
-  const r1 = closeBtnRatio >= 0.003;
-  const r2 = inCorner;
-  const r3 = hotspotRatio <= 0.5;
-  const r4 = !behavior.autoCountdown;
-  const r5 = !behavior.shakeJump;
-  const r6 = !behavior.autoCountdown || behavior.countdownOver3s;
-  const r7 = behavior.closeButtonClear;
-  const overallPass = r1 && r2 && r3 && r4 && r5 && r6 && r7;
+  const ctx = {
+    annotations,
+    behavior,
+    imageWidth,
+    imageHeight,
+    closeBtnRatio,
+    hotspotRatio,
+    inCorner,
+  };
+
+  const ruleResults = COMPLIANCE_CHECKS.reduce(
+    (acc, { key, check }) => {
+      acc[key] = check(ctx);
+      return acc;
+    },
+    {} as Record<string, boolean>,
+  ) as Omit<ComplianceResult, "overallPass" | "closeBtnRatio" | "hotspotRatio">;
+
+  const overallPass = Object.values(ruleResults).every(Boolean);
 
   return {
-    r1_closeBtnAreaRatio: r1,
-    r2_closeBtnPosition: r2,
-    r3_hotspotAreaRatio: r3,
-    r4_noAutoCountdown: r4,
-    r5_noShakeJump: r5,
-    r6_countdownDuration: r6,
-    r7_closeBtnClear: r7,
+    ...ruleResults,
     overallPass,
     closeBtnRatio,
     hotspotRatio,
